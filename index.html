@@ -1,0 +1,723 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bruit adaptatif</title>
+<meta name="claude:search" content="Générateur de bruit de fond adaptatif : la page analyse un enregistrement du bruit ambiant, ou le micro quand il est disponible, mesure son spectre par tiers d'octave et sa pente, repère les coups réguliers, puis recommande et joue un bruit blanc, rose, brun ou sur mesure. Interface sombre avec un graphique de spectre et des réglages de volume, de tonalité et d'arrêt automatique. Aussi appelé masqueur sonore, white noise, pink noise, brown noise.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#14151c;--panel:#1c1d26;--field:#262835;--line:#30323f;--ink:#ece9e3;--mute:#aaa8b5;--white:#f4f1ea;--pink:#ff8fb1;--brown:#d29465;--custom:#8ec5ff;--acc:#d29465}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Manrope,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+h1,h2,h3{line-height:1.08;margin:0;font-weight:700}
+p,ul{margin:0}
+.wrap{max-width:1180px;margin-inline:auto;padding-inline:max(16px,4vw)}
+.small{font-size:14px;color:var(--mute)}
+button,select,input{font:inherit;color:inherit}
+button,label.btn{cursor:pointer}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.vh{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;clip-path:inset(50%)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{padding-block:clamp(22px,4vw,44px) 6px}
+.top .row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.top h1{font-size:clamp(32px,6vw,48px);letter-spacing:-.02em;font-weight:800}
+.lede{margin-top:10px;max-width:62ch;color:var(--mute);font-size:17px}
+</style>
+<header class="top wrap">
+  <div class="row"><h1>Bruit adaptatif</h1></div>
+  <p class="lede">Faites écouter le bruit qui vous gêne, puis lancez un bruit de fond taillé pour le masquer.</p>
+</header>
+
+<style>
+main{display:grid;gap:16px;padding-block:16px 28px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:900px){main{grid-template-columns:minmax(0,5fr) minmax(0,7fr);grid-template-areas:"l f" "p f"}#listen{grid-area:l}#fig{grid-area:f}#play{grid-area:p}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:clamp(16px,3vw,24px)}
+.panel h2{font-size:22px;margin-bottom:14px}
+.btn{min-height:48px;border-radius:12px;border:1px solid var(--line);background:var(--field);padding:10px 16px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:10px;text-align:center}
+.btn svg{width:20px;height:20px;flex:none}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.acts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:10px}
+.prog{margin-top:14px;display:grid;gap:6px}
+.prog[hidden]{display:none}
+.prog div{height:8px;border-radius:5px;background:var(--field);overflow:hidden}
+.prog i{display:block;height:100%;width:0;background:var(--acc)}
+.prog .lv i{background:var(--ink);opacity:.55}
+#status{margin-top:12px}
+#status.err{color:var(--pink)}
+.lab{margin-top:16px;margin-bottom:8px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{min-height:44px;border-radius:999px;border:1px solid var(--line);background:transparent;padding:8px 14px;font-size:15px}
+.chip[aria-pressed=true]{background:var(--field);border-color:var(--acc)}
+</style>
+<main class="wrap">
+
+<section id="listen" class="panel">
+  <h2>Écouter</h2>
+  <div class="acts">
+    <button id="mic" class="btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Écouter au micro</button>
+    <label class="btn" for="file"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M7 9l5-5 5 5M5 20h14"/></svg>Importer un enregistrement</label>
+    <input id="file" class="vh" type="file" accept="audio/*,video/*">
+  </div>
+  <div id="prog" class="prog" hidden><div><i id="bar"></i></div><div class="lv"><i id="lvl"></i></div></div>
+  <p id="status" class="small" aria-live="polite">Enregistrez 15 à 30 s du bruit avec le dictaphone ou en vidéo, téléphone posé là où vous êtes assis ou couché, fenêtres fermées. Importez ensuite le fichier.</p>
+  <p id="micnote" class="small" hidden>Micro bloqué ou refusé dans cette vue : importez un enregistrement à la place. L'écoute en direct demande la page ouverte directement dans le navigateur (par exemple sur GitHub Pages) et l'accès au micro autorisé.</p>
+  <p class="small lab">Ou partir d'un profil type :</p>
+  <div id="presets" class="chips"></div>
+</section>
+
+<style>
+#fig{padding-block:4px}
+.finding{font-size:clamp(26px,4.4vw,38px);font-weight:800;letter-spacing:-.015em;margin:8px 0 18px;max-width:24ch}
+.figs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;border-top:1px solid var(--line);padding-top:14px}
+.figs b{display:block;font-size:clamp(22px,3.6vw,30px);font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums}
+.figs b.hit{color:var(--acc)}
+.figs span{display:block;font-size:13px;color:var(--mute);margin-top:4px}
+#chart{display:block;width:100%;margin-top:18px}
+#chart .g{stroke:var(--line)}
+#chart text{font-size:13px;fill:var(--mute);font-family:inherit}
+#chart .bar{fill:#ece9e3;opacity:.2}
+#chart .cv{fill:none;stroke:var(--acc);stroke-width:3;stroke-linejoin:round;stroke-linecap:round}
+#chart text.lb{fill:var(--ink);font-weight:700}
+#chart text.lb,#chart text.lc{paint-order:stroke;stroke:var(--bg);stroke-width:5px;stroke-linejoin:round}
+#chart text.lc{fill:var(--acc);font-weight:700}
+#why{margin-top:12px;max-width:68ch}
+</style>
+<section id="fig" aria-label="Analyse">
+  <p id="tag" class="small"></p>
+  <h2 id="finding" class="finding"></h2>
+  <div id="figs" class="figs"></div>
+  <svg id="chart" role="img" aria-label="Spectre du bruit ambiant en barres et du bruit généré en courbe"></svg>
+  <p id="why" class="small"></p>
+</section>
+
+<style>
+.modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.md{position:relative;text-align:left;border-radius:14px;border:1px solid var(--line);background:transparent;padding:12px 12px 12px 40px;min-height:64px}
+.md i{position:absolute;left:14px;top:16px;width:16px;height:16px;border-radius:50%;background:var(--c)}
+.md b{display:block;font-size:16px}
+.md span{display:block;font-size:13px;color:var(--mute)}
+.md em{display:block;margin-top:4px;font-style:normal;font-size:13px;font-weight:700;color:var(--c)}
+.md[aria-checked=true]{border-color:var(--c);background:var(--field)}
+.go{width:100%;margin-top:14px;min-height:56px;font-size:18px;font-weight:800;background:var(--acc);color:#14151c;border-color:transparent}
+.go svg{width:22px;height:22px}
+.ctl{margin-top:16px}
+.ctl label{display:flex;justify-content:space-between;gap:8px;font-weight:600}
+.ctl output{color:var(--mute);font-weight:600;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;height:36px;accent-color:var(--acc);margin:4px 0 0}
+.ends{display:flex;justify-content:space-between}
+select{width:100%;min-height:48px;margin-top:6px;border-radius:12px;border:1px solid var(--line);background:var(--field);padding:8px 12px;font-size:16px}
+#clock{margin-top:14px;color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+</style>
+<section id="play" class="panel">
+  <h2>Masquer</h2>
+  <div id="modes" class="modes" role="radiogroup" aria-label="Type de bruit"></div>
+  <button id="go" class="btn go" type="button"></button>
+  <div class="ctl"><label for="vol">Volume <output id="volv"></output></label><input id="vol" type="range" min="0" max="100" step="1" value="35"></div>
+  <div class="ctl"><label for="tilt">Tonalité <output id="tiltv"></output></label><input id="tilt" type="range" min="-3" max="3" step="0.5" value="0"><div class="ends small"><span>Plus grave</span><span>Plus aigu</span></div></div>
+  <div class="ctl"><label for="timer">Arrêt automatique</label>
+    <select id="timer"><option value="0">Sans arrêt</option><option value="15">Après 15 min</option><option value="30">Après 30 min</option><option value="60">Après 1 h</option><option value="120">Après 2 h</option><option value="480">Après 8 h</option></select></div>
+  <p id="clock" aria-live="polite"></p>
+  <p class="small" style="margin-top:6px">Laissez l'écran allumé : la lecture s'arrête quand le téléphone se verrouille.</p>
+</section>
+
+</main>
+
+<style>
+.tips{border-top:1px solid var(--line);padding-block:clamp(24px,4vw,44px)}
+.tips h2{font-size:clamp(24px,3.4vw,30px);margin-bottom:16px}
+.tips ul{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px 28px}
+.tips li{padding-left:16px;border-left:3px solid var(--line)}
+.tips li b{display:block}
+.tips .small{margin-top:24px;max-width:80ch}
+</style>
+<section class="tips wrap">
+  <h2>Pour que le masquage marche</h2>
+  <ul>
+    <li><b>Réglez au seuil, pas au-dessus</b><span class="small">Montez le volume jusqu'à ce que les coups ressortent moins, puis arrêtez. Plus fort ne masque pas mieux, ça fatigue.</span></li>
+    <li><b>Préférez une enceinte</b><span class="small">Un haut-parleur de téléphone rend mal les graves. Une enceinte Bluetooth change tout pour le bruit brun.</span></li>
+    <li><b>Placez la source côté fenêtre</b><span class="small">Entre vous et la vitre, le bruit de fond arrive en même temps que le bruit à couvrir.</span></li>
+    <li><b>Refaites l'écoute</b><span class="small">Quand le chantier change de phase (battage, gros œuvre, finitions), le spectre change aussi.</span></li>
+  </ul>
+  <p class="small">Les niveaux affichés sont relatifs : un micro de téléphone n'est pas un sonomètre et coupe souvent les très graves. Le masquage ne réduit pas le bruit, il le rend moins saillant. Gardez un volume modéré sur de longues durées.</p>
+</section>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+
+/*DSP-START*/
+const FC = Array.from({length: 29}, (_, i) => 1000 * 2 ** ((i - 16) / 3));
+const E6 = 2 ** (1 / 6);
+const TW = new Map();
+
+function fft(re, im, inv) {
+  const N = re.length;
+  for (let i = 1, j = 0; i < N; i++) {
+    let bit = N >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+  }
+  let tb = TW.get(N);
+  if (!tb) {
+    tb = { c: new Float64Array(N / 2), s: new Float64Array(N / 2) };
+    for (let i = 0; i < N / 2; i++) { tb.c[i] = Math.cos(2 * Math.PI * i / N); tb.s[i] = Math.sin(2 * Math.PI * i / N); }
+    TW.set(N, tb);
+  }
+  const sg = inv ? 1 : -1;
+  for (let len = 2; len <= N; len <<= 1) {
+    const h = len >> 1, step = N / len;
+    for (let i = 0; i < N; i += len) {
+      for (let k = 0; k < h; k++) {
+        const wr = tb.c[k * step], wi = sg * tb.s[k * step], a = i + k, b = a + h;
+        const xr = re[b] * wr - im[b] * wi, xi = re[b] * wi + im[b] * wr;
+        re[b] = re[a] - xr; im[b] = im[a] - xi; re[a] += xr; im[a] += xi;
+      }
+    }
+  }
+}
+
+// Welch power spectral density (Hann window, 50 % overlap)
+function psd(x, sr) {
+  let N = 16384;
+  while (N > 1024 && N * 2 > x.length) N >>= 1;
+  const w = new Float64Array(N);
+  for (let i = 0; i < N; i++) w[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (N - 1));
+  const re = new Float64Array(N), im = new Float64Array(N), p = new Float64Array(N / 2 + 1);
+  let n = 0;
+  for (let s = 0; s + N <= x.length; s += N / 2) {
+    for (let i = 0; i < N; i++) { re[i] = x[s + i] * w[i]; im[i] = 0; }
+    fft(re, im, false);
+    for (let k = 0; k <= N / 2; k++) p[k] += re[k] * re[k] + im[k] * im[k];
+    n++;
+  }
+  for (let k = 0; k <= N / 2; k++) p[k] /= Math.max(n, 1);
+  return { p, df: sr / N };
+}
+
+// mean power density per third-octave band, in dB
+function bands(p, df, sr) {
+  return FC.map(f => {
+    const hi = f * E6;
+    if (hi > sr * 0.47) return NaN;
+    const k0 = Math.max(1, Math.ceil(f / E6 / df)), k1 = Math.min(Math.floor(hi / df), p.length - 1);
+    let s = 0, c = 0;
+    for (let k = k0; k <= k1; k++) { s += p[k]; c++; }
+    if (!c) { s = p[Math.max(1, Math.round(f / df))]; c = 1; }
+    return 10 * Math.log10(s / c + 1e-30);
+  });
+}
+
+// spectral slope in dB per octave (63 Hz to 8 kHz)
+function fit(dbs) {
+  let n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+  dbs.forEach((d, i) => {
+    const f = FC[i];
+    if (!Number.isFinite(d) || f < 60 || f > 8500) return;
+    const x = Math.log2(f / 1000);
+    n++; sx += x; sy += d; sxx += x * x; sxy += x * d;
+  });
+  const m = (n * sxy - sx * sy) / (n * sxx - sx * sx);
+  return { m, b: (sy - m * sx) / n };
+}
+
+function shares(dbs) {
+  let lo = 0, mi = 0, hi = 0;
+  dbs.forEach((d, i) => {
+    if (!Number.isFinite(d)) return;
+    const f = FC[i], pw = 10 ** (d / 10) * f * (E6 - 1 / E6);
+    if (f < 260) lo += pw; else if (f < 2600) mi += pw; else hi += pw;
+  });
+  const t = lo + mi + hi || 1;
+  return { lo: lo / t, mi: mi / t, hi: hi / t };
+}
+
+// impulsiveness (L5 - L50 of 20 ms levels) and regular blows:
+// onset strength (rises of the 20 ms level), autocorrelation scored over 3 periods
+function rhythm(x, sr) {
+  const hop = Math.round(sr * 0.02), n = Math.floor(x.length / hop);
+  if (n < 100) return { imp: 0, rate: null, r: 0 };
+  const e = new Float64Array(n);
+  for (let j = 0; j < n; j++) {
+    let s = 0;
+    for (let i = j * hop; i < (j + 1) * hop; i++) s += x[i] * x[i];
+    e[j] = 10 * Math.log10(s / hop + 1e-12);
+  }
+  const srt = Array.from(e).sort((a, b) => a - b), imp = srt[Math.floor(n * 0.95)] - srt[Math.floor(n * 0.5)];
+  const o = new Float64Array(n);
+  for (let j = 2; j < n; j++) o[j] = Math.max(0, e[j] - Math.min(e[j - 1], e[j - 2]));
+  let mean = 0;
+  for (let j = 0; j < n; j++) mean += o[j];
+  mean /= n;
+  let z = 0;
+  for (let j = 0; j < n; j++) { o[j] -= mean; z += o[j] * o[j]; }
+  if (!(z > 0)) return { imp, rate: null, r: 0 };
+  const L0 = 13, L1 = Math.min(200, Math.floor(n / 3)), LM = Math.min(3 * L1 + 1, n - 2);
+  const r = new Float64Array(LM + 2);
+  for (let l = 1; l <= LM; l++) {
+    let s = 0;
+    for (let j = 0; j + l < n; j++) s += o[j] * o[j + l];
+    r[l] = s / z;
+  }
+  const pk = l => Math.max(r[l - 1], r[l], r[l + 1]);
+  let best = -1, bl = 0;
+  for (let l = L0; l <= L1; l++) {
+    if (!(r[l] > r[l - 1] && r[l] >= r[l + 1])) continue;
+    let s = 0, c = 0;
+    for (let k = 1; k <= 3 && k * l + 1 <= LM; k++) { s += pk(k * l); c++; }
+    s /= c;
+    if (s > best) { best = s; bl = l; }
+  }
+  if (!bl) return { imp, rate: null, r: 0 };
+  const a = r[bl - 1], b = r[bl], c = r[bl + 1], d = (a - 2 * b + c) ? 0.5 * (a - c) / (a - 2 * b + c) : 0;
+  return { imp, rate: 60 / ((bl + d) * 0.02), r: best };
+}
+
+function analyze(x, sr) {
+  let s = 0;
+  for (let i = 0; i < x.length; i++) s += x[i] * x[i];
+  if (!(Math.sqrt(s / x.length) > 2e-5)) return null;
+  const { p, df } = psd(x, sr);
+  const raw = bands(p, df, sr);
+  const mx = Math.max(...raw.filter(Number.isFinite));
+  const dbs = raw.map(d => d - mx);
+  const rh = rhythm(x, sr);
+  return { dbs, slope: fit(dbs).m, sh: shares(dbs), imp: rh.imp, rate: rh.r > 0.13 ? rh.rate : null };
+}
+
+function recommend(a) {
+  let m = a.slope >= -1.5 ? 'white' : a.slope >= -4.5 ? 'pink' : 'brown';
+  if (m !== 'brown' && a.sh.lo > 0.55) m = 'brown';
+  return m;
+}
+
+// measured shape, smoothed and pulled 30 % toward its fitted slope, 35 dB floor
+function customBands(a) {
+  let d = a.dbs.slice();
+  for (let i = 1; i < d.length; i++) if (!Number.isFinite(d[i])) d[i] = d[i - 1];
+  for (let i = d.length - 2; i >= 0; i--) if (!Number.isFinite(d[i])) d[i] = d[i + 1];
+  for (let pass = 0; pass < 2; pass++) d = d.map((v, i) => 0.25 * (d[i - 1] ?? v) + 0.5 * v + 0.25 * (d[i + 1] ?? v));
+  const { m, b } = fit(a.dbs), top = Math.max(...d);
+  return d.map((v, i) => Math.max(0.7 * v + 0.3 * (m * Math.log2(FC[i] / 1000) + b), top - 35));
+}
+
+// target power density (dB) of the generated noise at frequency f
+function target(f, mode, cb, tilt) {
+  let d;
+  if (mode === 'white') d = 0;
+  else if (mode === 'pink') d = -10 * Math.log10(f / 1000);
+  else if (mode === 'brown') d = -20 * Math.log10(f / 1000);
+  else {
+    const u = Math.log2(f / 1000) * 3 + 16, i = Math.max(0, Math.min(27, Math.floor(u))), t = Math.max(0, Math.min(1, u - i));
+    d = cb[i] + (cb[i + 1] - cb[i]) * t;
+  }
+  const q = (f / (mode === 'brown' ? 30 : 25)) ** 4;
+  return d + tilt * Math.log2(f / 1000) + 10 * Math.log10(q / (1 + q)) - 10 * Math.log10(1 + (f / 16000) ** 8);
+}
+
+// seamless stereo loop: random-phase spectrum, one inverse FFT for both channels
+function synth(mode, cb, tilt, sr, N) {
+  N = N || 2 ** 20;
+  const re = new Float64Array(N), im = new Float64Array(N);
+  let mid = 0;
+  for (let k = 1; k < N / 2; k++) {
+    const f = k * sr / N, A = 10 ** (target(f, mode, cb, tilt) / 20);
+    if (f >= 150 && f <= 6000) mid += A * A;
+    const p1 = Math.random() * 2 * Math.PI, p2 = Math.random() * 2 * Math.PI;
+    const ar = A * Math.cos(p1), ai = A * Math.sin(p1), br = A * Math.cos(p2), bi = A * Math.sin(p2);
+    re[k] = ar - bi; im[k] = ai + br;
+    re[N - k] = ar + bi; im[N - k] = br - ai;
+  }
+  fft(re, im, true);
+  const sc = 0.03 / Math.sqrt(2 * mid), L = new Float32Array(N), R = new Float32Array(N);
+  let pk = 0;
+  for (let i = 0; i < N; i++) {
+    const a = re[i] * sc, b = im[i] * sc;
+    L[i] = a; R[i] = b;
+    const m = Math.max(Math.abs(a), Math.abs(b));
+    if (m > pk) pk = m;
+  }
+  return { L, R, pk };
+}
+
+const PRESETS = [
+  { id: 'chantier', name: 'Chantier, battage', fp: 90, sl: 6, sh: 6.5, imp: 12, rate: 40 },
+  { id: 'route', name: 'Circulation', fp: 125, sl: 6, sh: 4, imp: 3, rate: null },
+  { id: 'voix', name: 'Voix, télé', fp: 450, sl: 10, sh: 7, imp: 5, rate: null },
+  { id: 'clim', name: 'Climatisation', fp: 200, sl: 4, sh: 3.5, imp: 1, rate: null }
+];
+function presetAn(p) {
+  const raw = FC.map(f => -10 * Math.log10((p.fp / f) ** (p.sl / 3.01) + (f / p.fp) ** (p.sh / 3.01)));
+  const mx = Math.max(...raw), dbs = raw.map(d => d - mx);
+  return { dbs, slope: fit(dbs).m, sh: shares(dbs), imp: p.imp, rate: p.rate };
+}
+/*DSP-END*/
+
+const MODES = {
+  custom: { n: 'Sur mesure', d: 'épouse votre bruit', c: 'var(--custom)' },
+  white: { n: 'Blanc', d: 'souffle, aigu', c: 'var(--white)' },
+  pink: { n: 'Rose', d: 'doux, équilibré', c: 'var(--pink)' },
+  brown: { n: 'Brun', d: 'grave, grondement', c: 'var(--brown)' }
+};
+const NAME = { white: 'blanc', pink: 'rose', brown: 'brun', custom: 'sur mesure' };
+const SLOPE = { white: '0', pink: '−3', brown: '−6' };
+const KEY = 'bruit-adaptatif-v1';
+const nf = (v, d = 1) => v.toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 }).replace('-', '−');
+
+const S = { an: presetAn(PRESETS[0]), from: 'exemple', label: PRESETS[0].name, pid: 'chantier', rec: 'brown', mode: 'brown', tilt: 0, vol: 35, timer: 0 };
+S.rec = recommend(S.an);
+
+let cbMemo = null;
+const cb = () => (cbMemo && cbMemo.pid === S.pid) ? cbMemo.v : (cbMemo = { pid: S.pid, v: customBands(S.an) }).v;
+
+function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
+
+function setStatus(t, err) { const el = $('status'); el.textContent = t; el.classList.toggle('err', !!err); }
+
+function describe(a) {
+  const base = a.sh.lo > 0.5 ? 'Bruit grave' : a.sh.hi > 0.45 ? 'Bruit aigu' : a.sh.mi > 0.45 ? 'Bruit centré sur les médiums' : 'Bruit large bande';
+  const kind = a.rate ? ' à coups réguliers' : a.imp > 8 ? ' et impulsif' : ' et continu';
+  return base + kind;
+}
+
+function why(a, rec) {
+  const s = nf(a.slope);
+  const t = {
+    brown: `Votre bruit perd environ ${s} dB par octave et garde l'essentiel de son énergie dans les graves. Le brun (−6 dB/oct) a la même forme : il couvre les grondements sans siffler.`,
+    pink: `Votre bruit perd environ ${s} dB par octave. Le rose (−3 dB/oct) suit cette pente et reste plus doux que le blanc.`,
+    white: `Votre bruit est plat ou riche en aigus (${s} dB par octave). Le blanc (0 dB/oct) le recouvre le mieux.`
+  }[rec];
+  return t + ' « Sur mesure » reproduit la forme mesurée, lissée.';
+}
+
+function tagText() {
+  return {
+    exemple: "Exemple : profil type d'un chantier de battage, en attendant votre écoute",
+    profil: `Profil type : ${S.label} (approximatif)`,
+    micro: `Écoute au micro · ${S.label}`,
+    fichier: `Enregistrement importé · ${S.label}`
+  }[S.from] || '';
+}
+
+function renderFigs(a) {
+  const items = [
+    [nf(a.slope) + ' dB/oct', 'pente (blanc 0, rose −3, brun −6)', true],
+    [Math.round(a.sh.lo * 100) + ' %', "de l'énergie sous 250 Hz", a.sh.lo > 0.5],
+    [a.rate ? '≈ ' + Math.round(a.rate) + ' /min' : a.imp > 8 ? 'Par à-coups' : 'Continu', a.rate ? 'coups réguliers repérés' : 'pas de rythme net', !!a.rate]
+  ];
+  $('figs').innerHTML = items.map(([v, l, h]) => `<div><b class="${h ? 'hit' : ''}">${v}</b><span>${l}</span></div>`).join('');
+}
+
+function renderModes() {
+  $('modes').innerHTML = Object.entries(MODES).map(([k, m]) =>
+    `<button type="button" role="radio" class="md" data-m="${k}" aria-checked="${S.mode === k}" style="--c:${m.c}"><i></i><b>${m.n}</b><span>${m.d}</span>${S.rec === k ? '<em>Recommandé</em>' : ''}</button>`).join('');
+}
+
+function renderPresets() {
+  $('presets').innerHTML = PRESETS.map(p =>
+    `<button type="button" class="chip" data-p="${p.id}" aria-pressed="${(S.from === 'profil' || S.from === 'exemple') && S.pid === p.id}">${p.name}</button>`).join('');
+}
+
+function draw() {
+  const svg = $('chart'), a = S.an;
+  const W = Math.max(280, Math.round(svg.clientWidth || 600)), H = Math.round(Math.max(210, Math.min(340, W * 0.52)));
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.setAttribute('height', H);
+  const L = 40, R = 14, T = 22, B = 28, F0 = 22, F1 = 18500, top = 4, bot = -46;
+  const X = f => L + Math.log2(f / F0) / Math.log2(F1 / F0) * (W - L - R);
+  const Y = d => T + (top - Math.max(bot, Math.min(top, d))) / (top - bot) * (H - T - B);
+  const Yc = d => T + (top - d) / (top - bot) * (H - T - B);
+  let s = `<defs><clipPath id="cp"><rect x="${L}" y="${T - 6}" width="${W - L - R}" height="${H - T - B + 6}"/></clipPath></defs><text x="${L - 6}" y="12" text-anchor="end">dB</text>`;
+  for (const g of [0, -10, -20, -30, -40]) s += `<line class="g" x1="${L}" x2="${W - R}" y1="${Y(g)}" y2="${Y(g)}"/><text x="${L - 6}" y="${Y(g) + 4}" text-anchor="end">${g ? '−' + (-g) : '0'}</text>`;
+  const ticks = W < 440 ? [[63, '63 Hz'], [250, '250'], [1000, '1k'], [4000, '4k'], [16000, '16k']]
+    : [[31.5, '31 Hz'], [63, '63'], [125, '125'], [250, '250'], [500, '500'], [1000, '1k'], [2000, '2k'], [4000, '4k'], [8000, '8k'], [16000, '16k']];
+  for (const [f, t] of ticks) s += `<text x="${X(f)}" y="${H - 8}" text-anchor="middle">${t}</text>`;
+  let im = 0;
+  a.dbs.forEach((d, i) => {
+    if (!Number.isFinite(d)) return;
+    if (d >= a.dbs[im] || !Number.isFinite(a.dbs[im])) im = i;
+    const x0 = X(FC[i] / E6) + 1, x1 = X(FC[i] * E6) - 1;
+    s += `<rect class="bar" rx="2" x="${x0.toFixed(1)}" y="${Y(d).toFixed(1)}" width="${Math.max(1, x1 - x0).toFixed(1)}" height="${(Y(bot) - Y(d)).toFixed(1)}"/>`;
+  });
+  // generated noise, aligned with the ambient level between 160 Hz and 2 kHz
+  const c = cb(), v = f => target(f, S.mode, c, S.tilt);
+  let ma = 0, mv = 0, n = 0;
+  a.dbs.forEach((d, i) => { if (Number.isFinite(d) && FC[i] > 150 && FC[i] < 2100) { ma += d; mv += v(FC[i]); n++; } });
+  const off = n ? (ma - mv) / n - 3 : 0;
+  const pts = [];
+  for (let j = 0; j <= 90; j++) { const f = 25 * (16000 / 25) ** (j / 90); pts.push(`${X(f).toFixed(1)},${Yc(v(f) + off).toFixed(1)}`); }
+  s += `<polyline class="cv" clip-path="url(#cp)" points="${pts.join(' ')}"/>`;
+  const fx = FC[im], right = X(fx) > W * 0.62;
+  s += `<text class="lb" x="${right ? X(fx / E6) - 6 : X(fx * E6) + 6}" y="${Y(-1) + 8}" text-anchor="${right ? 'end' : 'start'}">Bruit ambiant</text>`;
+  const ly = Math.max(T + 12, Y(v(5000) + off) - 10);
+  s += `<text class="lc" x="${X(5000)}" y="${ly}" text-anchor="middle">Bruit ${NAME[S.mode]}</text>`;
+  svg.innerHTML = s;
+}
+
+function render() {
+  document.documentElement.style.setProperty('--acc', MODES[S.mode].c);
+  $('tag').textContent = tagText();
+  $('finding').textContent = describe(S.an) + '\u00a0: bruit ' + NAME[S.rec] + ' recommandé';
+  renderFigs(S.an);
+  $('why').textContent = why(S.an, S.rec);
+  renderModes();
+  renderPresets();
+  $('volv').textContent = S.vol + ' %';
+  $('tiltv').textContent = S.tilt ? (S.tilt > 0 ? '+' : '−') + nf(Math.abs(S.tilt)) + ' dB/oct' : 'neutre';
+  draw();
+}
+
+function apply(a, from, label, pid) {
+  S.an = a; S.from = from; S.label = label; S.pid = pid;
+  S.rec = recommend(a); S.mode = S.rec;
+  render(); save();
+  if (playing) swap();
+}
+
+/* ---------- audio ---------- */
+let ctx = null, master = null, cur = null, playing = false, busy = false, lock = null, endAt = 0, fading = false, tick = 0;
+const cache = new Map();
+
+function ensureCtx() {
+  if (!ctx) {
+    const C = window.AudioContext || window.webkitAudioContext;
+    ctx = new C();
+    master = ctx.createGain();
+    master.gain.value = (S.vol / 100) ** 2;
+    master.connect(ctx.destination);
+  }
+  return ctx;
+}
+
+function getBuffer() {
+  const k = [S.mode, S.tilt, S.mode === 'custom' ? S.pid : ''].join('|');
+  let b = cache.get(k);
+  if (!b) {
+    const r = synth(S.mode, cb(), S.tilt, ctx.sampleRate);
+    const buf = ctx.createBuffer(2, r.L.length, ctx.sampleRate);
+    if (buf.copyToChannel) { buf.copyToChannel(r.L, 0); buf.copyToChannel(r.R, 1); }
+    else { buf.getChannelData(0).set(r.L); buf.getChannelData(1).set(r.R); }
+    b = { buf, g: Math.min(3.2, 0.97 / r.pk) };
+    if (cache.size >= 6) cache.delete(cache.keys().next().value);
+    cache.set(k, b);
+  }
+  return b;
+}
+
+function swap() {
+  const b = getBuffer(), t = ctx.currentTime;
+  const src = ctx.createBufferSource(), g = ctx.createGain();
+  src.buffer = b.buf; src.loop = true;
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(b.g, t + (cur ? 0.8 : 2.5));
+  src.connect(g); g.connect(master);
+  src.start(t, Math.random() * b.buf.duration);
+  if (cur) fadeOut(cur, 0.8);
+  cur = { src, g };
+}
+
+function fadeOut(o, sec) {
+  const t = ctx.currentTime;
+  o.g.gain.cancelScheduledValues(t);
+  o.g.gain.setValueAtTime(o.g.gain.value, t);
+  o.g.gain.linearRampToValueAtTime(0, t + sec);
+  try { o.src.stop(t + sec + 0.05); } catch (e) {}
+}
+
+const ICON_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>';
+const ICON_STOP = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
+function renderGo() { $('go').innerHTML = playing ? ICON_STOP + 'Arrêter' : ICON_PLAY + 'Lancer le bruit ' + NAME[S.mode]; }
+
+async function wake() { try { lock = navigator.wakeLock ? await navigator.wakeLock.request('screen') : null; } catch (e) { lock = null; } }
+function unwake() { try { lock && lock.release(); } catch (e) {} lock = null; }
+
+function start() {
+  ensureCtx();
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+  const p = ctx.resume();
+  if (p && p.catch) p.catch(() => {});
+  $('go').innerHTML = 'Préparation…';
+  setTimeout(() => {
+    try { swap(); } catch (e) { setStatus("La lecture n'a pas pu démarrer sur cet appareil.", true); renderGo(); return; }
+    playing = true; fading = false;
+    renderGo(); wake(); armTimer();
+  }, 20);
+}
+
+function stop(sec) {
+  if (cur) { fadeOut(cur, sec || 0.4); cur = null; }
+  playing = false; fading = false;
+  clearInterval(tick); tick = 0;
+  unwake(); renderGo();
+}
+
+function armTimer() {
+  clearInterval(tick);
+  endAt = S.timer ? Date.now() + S.timer * 60000 : 0;
+  const upd = () => {
+    if (!playing) return;
+    if (!endAt) { $('clock').textContent = 'Lecture en boucle, sans arrêt.'; return; }
+    const left = endAt - Date.now();
+    if (left <= 20000 && !fading) { fading = true; fadeOut(cur, Math.max(1, left / 1000)); cur = null; }
+    if (left <= 0) { stop(); $('clock').textContent = 'Arrêté par la minuterie.'; return; }
+    const m = Math.floor(left / 60000), s = Math.floor(left % 60000 / 1000);
+    $('clock').textContent = (fading ? 'Fondu de fin… ' : 'Arrêt dans ') + (m >= 60 ? Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0');
+  };
+  upd();
+  tick = setInterval(upd, 1000);
+}
+
+/* ---------- listening ---------- */
+function concat(chunks, n) {
+  const x = new Float32Array(n);
+  let o = 0;
+  for (const c of chunks) { const k = Math.min(c.length, n - o); x.set(c.subarray(0, k), o); o += k; if (o >= n) break; }
+  return x;
+}
+
+function finish(x, sr, from, label) {
+  busy = false;
+  $('prog').hidden = true;
+  setStatus('Analyse…');
+  setTimeout(() => {
+    const a = analyze(x, sr);
+    if (!a) { setStatus("Signal trop faible : rapprochez le téléphone et recommencez.", true); return; }
+    apply(a, from, label, from + Date.now());
+    setStatus(`Analyse terminée : bruit ${NAME[S.rec]} recommandé.`);
+  }, 30);
+}
+
+function micFail() {
+  $('micnote').hidden = false;
+  $('mic').disabled = true;
+  setStatus("Le micro n'est pas accessible dans cette vue. Importez plutôt un enregistrement de 15 à 30 s.", true);
+}
+
+async function listenMic() {
+  if (busy) return;
+  ensureCtx();
+  let stream;
+  try {
+    const p = ctx.resume();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('no mic');
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    await p;
+  } catch (e) { micFail(); return; }
+  if (playing) stop(0.2);
+  busy = true;
+  const sr = ctx.sampleRate, skip = Math.round(0.5 * sr), need = Math.round(12 * sr) + skip;
+  const chunks = [];
+  let got = 0;
+  const src = ctx.createMediaStreamSource(stream), proc = ctx.createScriptProcessor(4096, 1, 1), z = ctx.createGain();
+  z.gain.value = 0;
+  src.connect(proc); proc.connect(z); z.connect(ctx.destination);
+  $('prog').hidden = false;
+  proc.onaudioprocess = e => {
+    if (got >= need) return;
+    const d = e.inputBuffer.getChannelData(0);
+    chunks.push(new Float32Array(d)); got += d.length;
+    let s = 0;
+    for (let i = 0; i < d.length; i++) s += d[i] * d[i];
+    $('bar').style.width = Math.min(100, got / need * 100) + '%';
+    $('lvl').style.width = Math.min(100, Math.max(0, (20 * Math.log10(Math.sqrt(s / d.length) + 1e-9) + 70) / 60 * 100)) + '%';
+    setStatus(`Écoute en cours… ${Math.max(0, Math.ceil((need - got) / sr))} s`);
+    if (got >= need) {
+      proc.onaudioprocess = null;
+      try { src.disconnect(); proc.disconnect(); z.disconnect(); } catch (err) {}
+      stream.getTracks().forEach(t => t.stop());
+      const when = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+      finish(concat(chunks, need).subarray(skip), sr, 'micro', when);
+    }
+  };
+}
+
+function decode(ab) {
+  return new Promise((res, rej) => {
+    const p = ctx.decodeAudioData(ab, res, rej);
+    if (p && p.then) p.then(res, rej);
+  });
+}
+
+function mono(b) {
+  const n = b.length, c = b.numberOfChannels;
+  if (c === 1) return b.getChannelData(0);
+  const x = new Float32Array(n);
+  for (let ch = 0; ch < c; ch++) { const d = b.getChannelData(ch); for (let i = 0; i < n; i++) x[i] += d[i] / c; }
+  return x;
+}
+
+async function importFile(f) {
+  if (busy) return;
+  ensureCtx();
+  setStatus('Lecture du fichier…');
+  let buf;
+  try { buf = await decode(await f.arrayBuffer()); }
+  catch (e) { setStatus("Ce fichier n'a pas pu être lu. Essayez un mémo vocal (.m4a) ou une vidéo .mp4.", true); return; }
+  const sr = buf.sampleRate;
+  let x = mono(buf);
+  if (x.length < 3 * sr) { setStatus('Enregistrement trop court : 3 s minimum, 15 à 30 s idéalement.', true); return; }
+  const max = 60 * sr;
+  if (x.length > max) { const s0 = Math.floor((x.length - max) / 2); x = x.subarray(s0, s0 + max); }
+  const name = f.name && f.name.length > 40 ? f.name.slice(0, 37) + '…' : (f.name || 'fichier');
+  finish(x, sr, 'fichier', name + ' · ' + nf(buf.duration, 0) + ' s');
+}
+
+/* ---------- events ---------- */
+$('mic').addEventListener('click', listenMic);
+$('file').addEventListener('change', e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) importFile(f); });
+$('presets').addEventListener('click', e => {
+  const b = e.target.closest('[data-p]');
+  if (!b) return;
+  const p = PRESETS.find(q => q.id === b.dataset.p);
+  apply(presetAn(p), 'profil', p.name, p.id);
+  setStatus(`Profil « ${p.name} » chargé : bruit ${NAME[S.rec]} recommandé.`);
+});
+$('modes').addEventListener('click', e => {
+  const b = e.target.closest('[data-m]');
+  if (!b || b.dataset.m === S.mode) return;
+  S.mode = b.dataset.m;
+  render(); renderGo(); save();
+  if (playing) swap();
+});
+$('go').addEventListener('click', () => playing ? stop(1.2) : start());
+$('vol').addEventListener('input', e => {
+  S.vol = +e.target.value;
+  $('volv').textContent = S.vol + ' %';
+  if (master) master.gain.setTargetAtTime((S.vol / 100) ** 2, ctx.currentTime, 0.05);
+  save();
+});
+$('tilt').addEventListener('input', e => { S.tilt = +e.target.value; render(); });
+$('tilt').addEventListener('change', () => { save(); if (playing) swap(); });
+$('timer').addEventListener('change', e => { S.timer = +e.target.value; save(); if (playing) armTimer(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && playing) wake(); });
+const ro = new ResizeObserver(() => draw());
+ro.observe($('chart'));
+
+/* ---------- boot ---------- */
+function boot(d) {
+  let st = d && d.S;
+  if (!st) { try { st = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { st = null; } }
+  if (st && st.an && Array.isArray(st.an.dbs) && st.an.dbs.length === 29 && st.an.sh && MODES[st.mode]) {
+    st.an.dbs = st.an.dbs.map(v => (v === null ? NaN : v));
+    Object.assign(S, st);
+  }
+  $('vol').value = S.vol; $('tilt').value = S.tilt; $('timer').value = String(S.timer);
+  const pp = document.permissionsPolicy || document.featurePolicy;
+  try { if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || (pp && pp.allowsFeature && !pp.allowsFeature('microphone'))) { $('mic').disabled = true; $('micnote').hidden = false; } } catch (e) {}
+  render(); renderGo();
+}
+const hot = window.claude && window.claude.hot;
+if (hot && hot.snapshot) hot.snapshot(() => ({ S }));
+if (hot && hot.ready) hot.ready(boot); else boot(hot && hot.data);
+}
+</script>
+</body>
+</html>
